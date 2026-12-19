@@ -60,10 +60,6 @@ Give amounts in the units of the table (no $ or commas) and percentages as a
 number (12.5 means 12.5%). Do not round to fewer than 4 decimals."""
 
 
-# This format line is appended to the instructions on the FIRST call of
-# answer(). Asking for a formula (instead of a number) means the model never
-# does the arithmetic itself: calc() below computes it exactly (PAL, Tutorial
-# 9 Part 5), so it cannot slip in a long calculation.
 FORMULA_FORMAT = """
 Compute the answer as a formula over the numbers in the table (or its notes).
 Reply with JSON only: {"formula": "..."}
@@ -74,44 +70,20 @@ Percentages as a number (12.5 means 12.5%). Do not round to fewer than
 
 
 def answer(llm: Any, instructions: str, item: dict) -> float | None:
-    """Answer ONE question with the given instructions; return a number.
-
-    ``item`` has "id", "report" (the table and the text) and "question".
-
-    Step 1 asks for a FORMULA and computes it exactly with the provided
-    calc(). Step 2 (only if step 1 produced no number) asks for the answer
-    directly, as the starter did. At most 2 model calls per question.
-    """
     prompt = item["report"] + "\n\nQUESTION: " + item["question"]
-    # Step 1: the formula. parse_json() returns {} when the reply has no
-    # {...}, so .get("formula", "") is always safe.
     reply = ask(llm, instructions + "\n" + FORMULA_FORMAT, prompt)
     formula = str(parse_json(reply).get("formula", "")).strip().lstrip("=")
     value = calc(formula)
     if value is not None:
         return value
-    # Step 2: fall back to asking for the number itself.
     reply = ask(llm, instructions + "\n" + ANSWER_FORMAT, prompt)
     return to_float(parse_json(reply).get("answer"))
 
 
-# ---------------------------------------------------------------------------
-# The self-improving loop (improve) and its helpers.
-# ---------------------------------------------------------------------------
-#
-# The idea (Tutorial 11, Part 3): the optimizer LLM reads the analyst's
-# mistakes and rewrites the instructions; a new version is kept only if it
-# scores better. All of the loop's design choices are below.
-
-
-# The six question kinds. The wording is the same for every desk (only the
-# answers follow the desk's house style).
 KINDS = ("change", "growth", "share", "by how much", "average", "ratio")
 
 
 def question_kind(question: str) -> str:
-    """Which of the six kinds a question is (check the words, in this order,
-    because "share ... change" contains both "share" and "change")."""
     q = question.lower()
     if "by how much" in q:
         return "by how much"
@@ -129,12 +101,6 @@ def question_kind(question: str) -> str:
 
 
 def pick_diverse_mistakes(wrong_rows: list[dict], limit: int) -> list[dict]:
-    """Pick up to ``limit`` wrong rows, one per kind first, then round-robin.
-
-    The optimizer must see DIFFERENT kinds of mistakes, not ten of the same
-    kind: the house style has one rule per kind, and one example of each
-    kind is enough to spot it.
-    """
     by_kind: dict[str, list[dict]] = {}
     for row in wrong_rows:
         by_kind.setdefault(question_kind(row["question"]), []).append(row)
@@ -147,14 +113,12 @@ def pick_diverse_mistakes(wrong_rows: list[dict], limit: int) -> list[dict]:
                 added = True
                 if len(picked) >= limit:
                     break
-        if not added:            # every list is empty
+        if not added:
             break
     return picked
 
 
 def kind_report(rows: list[dict]) -> str:
-    """One line for the optimizer: how many of each kind the analyst got
-    right, e.g. "change: 7/17, growth: 15/16, ..."."""
     per_kind: dict[str, list[int]] = {}
     for row in rows:
         per_kind.setdefault(question_kind(row["question"]),
@@ -167,7 +131,6 @@ def kind_report(rows: list[dict]) -> str:
     return ", ".join(parts)
 
 
-# The optimizer's system message: what a rewrite must look like.
 OPTIMIZER_SYSTEM = """You improve the written instructions of an LLM analyst at an equity research desk. The analyst answers questions about a company's annual-report table; every answer is ONE number.
 
 The desk has a "house style" that is not written down: different desks answer the same question differently ("the change in X" can be an amount for one desk and a percentage for another). Infer the house style from the example mistakes below and write general rules, one per question kind. The wording of the questions is always the same:
@@ -193,12 +156,6 @@ Reply with JSON only: {"instructions": "<the complete new instructions>", "reaso
 def optimizer_user_prompt(mode: str, instructions: str, learn_acc: float,
                           kind_line: str, mistakes: list[dict],
                           wrong_kinds: list[str]) -> str:
-    """The user message for one optimizer call: the current version, its
-    score, and a diverse sample of its mistakes.
-
-    mode "full" asks for a full rewrite; mode "patch" asks to fix only the
-    kinds that are wrong and leave every other rule untouched.
-    """
     parts = [f"Current instructions of the analyst:\n{instructions}",
              f"\nIts score on the practice set: {learn_acc:.0f}% "
              f"({kind_line})."]
@@ -217,53 +174,26 @@ def optimizer_user_prompt(mode: str, instructions: str, learn_acc: float,
 
 
 def ask_optimizer(llm_creative: Any, user_prompt: str) -> str:
-    """One optimizer call; returns the new instructions ('' if it failed)."""
     data = parse_json(ask(llm_creative, OPTIMIZER_SYSTEM, user_prompt))
     return str(data.get("instructions", "")).strip()
 
 
-# Tuning knobs of the loop (all small, explained next to each).
-QUICK_SIZE = 30                # size of the fixed check.json sample for
-                               # quick candidate tests (scoring 30 questions
-                               # is much cheaper than 100)
-QUICK_MARGIN = 100.0 / QUICK_SIZE      # a candidate must win by 1 question
-                               # out of 30 on the sample (a loose gate: the
-                               # strict gate below protects against luck)
-FULL_MARGIN = 2.0              # and by 2 percentage points (= 2 questions)
-                               # on full check.json
-MISTAKE_LIMIT = 8              # mistakes shown to the optimizer per round
-LEARN_MISTAKES = 6             # of these, at most this many come from
-                               # learn.json; the rest come from the last
-                               # full check.json run (a style aspect that
-                               # learn.json happens not to show, e.g. a
-                               # "decrease" question, may still be there)
-BUDGET_CAP = 1350              # stop opening new steps after this many calls
-                               # (the models return empty replies after 1500)
+QUICK_SIZE = 30
+QUICK_MARGIN = 100.0 / QUICK_SIZE
+FULL_MARGIN = 2.0
+MISTAKE_LIMIT = 8
+LEARN_MISTAKES = 6
+BUDGET_CAP = 1350
 
 
 def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
             max_rounds: int = MAX_ROUNDS) -> tuple[str, list[dict]]:
-    """Your self-improving loop. Return (best instructions, history).
-
-    Each round: score the current best on learn.json, show a diverse sample
-    of its mistakes to the optimizer (llm_creative), which writes new
-    instructions; two candidate rewrites are tested on a small fixed sample
-    of check.json, and the better one is confirmed on the FULL check.json
-    and kept only if it wins by a margin (keep-if-better).
-
-    history: one dictionary per round, e.g.
-        {"round": 1, "check_score": 71.0, "kept": True, "instructions": "..."}
-    """
-    # A FIXED sample of check.json (same questions every round, so scores
-    # are comparable). Candidates are compared on it first; only the
-    # best-looking one pays for a full check.json run.
     sample = random.Random(2024).sample(check, QUICK_SIZE)
 
-    # The starting point: INITIAL_INSTRUCTIONS, scored on both sets.
     best = INITIAL_INSTRUCTIONS
-    best_full, init_rows = score(llm, best, check)    # 100 calls
+    best_full, init_rows = score(llm, best, check)
     check_wrong = [r for r in init_rows if not r["correct"]]
-    best_quick, _ = score(llm, best, sample)  # 30 calls
+    best_quick, _ = score(llm, best, sample)
     history: list[dict] = [{"round": 0, "check_score": round(best_full, 1),
                             "kept": False, "evaluated": "check",
                             "note": "starting instructions (no learning)",
@@ -275,7 +205,6 @@ def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
             print(f"  (stopping: call budget reached, {llm.calls()} calls)")
             break
 
-        # Step 1: where does the current best fail? (80 calls)
         learn_acc, rows = score(llm, best, learn)
         wrong = [row for row in rows if not row["correct"]]
         if not wrong:
@@ -283,17 +212,13 @@ def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
                             "kept": False, "note": "no mistakes left"})
             break
 
-        # Step 2: show a diverse sample of the mistakes to the optimizer.
-        # Learn.json's mistakes come first; if there are fewer than
-        # MISTAKE_LIMIT, top up with diverse mistakes from the last full
-        # check.json run (different questions, different kinds, same desk).
         mistakes = pick_diverse_mistakes(wrong, LEARN_MISTAKES)
         shown = {row["id"] for row in mistakes}
         for row in pick_diverse_mistakes(check_wrong, MISTAKE_LIMIT):
             if row["id"] not in shown and len(mistakes) < MISTAKE_LIMIT:
                 mistakes.append(row)
                 shown.add(row["id"])
-        # Two different prompts -> two candidate rewrites (2 calls).
+
         kind_line = kind_report(rows)
         wrong_kinds = sorted({question_kind(r["question"]) for r in wrong})
         cand_a = ask_optimizer(llm_creative, optimizer_user_prompt(
@@ -302,7 +227,7 @@ def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
             "patch", best, learn_acc, kind_line, mistakes, wrong_kinds))
         candidates = []
         for cand in (cand_a, cand_b):
-            if cand and cand not in candidates:   # skip empty / duplicates
+            if cand and cand not in candidates:
                 candidates.append(cand)
         if not candidates:
             history.append({"round": rnd, "learn_score": round(learn_acc, 1),
@@ -312,23 +237,17 @@ def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
                 break
             continue
 
-        # Step 3: quick-test every candidate on the sample (30 calls each);
-        # the best-looking one goes to the confirmation step.
         quick_scores = []
         for cand in candidates:
             quick_acc, _ = score(llm, cand, sample)
             quick_scores.append((quick_acc, cand))
         new_quick, candidate = max(quick_scores)
 
-        # Step 4: keep the candidate only if it is better, with a margin so
-        # a lucky version (better by 1 question out of 30) does not count.
         kept = False
         evaluated = "sample"
         new_full = best_full
         if new_quick >= best_quick + QUICK_MARGIN:
             if llm.calls() + 110 <= 1440:
-                # Confirm on the FULL check.json (100 calls). Keep the
-                # wrong rows: they are extra examples for the next round.
                 new_full, confirm_rows = score(llm, candidate, check)
                 check_wrong = [r for r in confirm_rows if not r["correct"]]
                 evaluated = "check"
@@ -336,7 +255,6 @@ def improve(llm: Any, llm_creative: Any, learn: list[dict], check: list[dict],
                     best, best_full, best_quick = candidate, new_full, new_quick
                     kept = True
             else:
-                # Almost out of calls: trust the sample and keep.
                 best, best_quick = candidate, new_quick
                 kept = True
 
