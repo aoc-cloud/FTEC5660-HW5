@@ -183,7 +183,7 @@ desk's data: every `test.json` answer is within tolerance.
 ### A mistake the analyst still makes
 
 None: the final instructions answer all 100 `test.json` questions correctly
-(`results.csv`). The last mistake the loop removed is instructive. The
+(`results.csv`). The last mistake the loop removed: the
 round-1 instructions failed four `check.json` questions, all of the same kind —
 "By how much did … **decrease** …" — answered with the wrong sign, e.g.
 −1,502.0 instead of 1,502.0. Why: `learn.json`'s by-how-much questions are
@@ -214,8 +214,8 @@ The chart above was generated from `history.csv` and `results.csv` by
 
 ## Reflection: best practices for human-AI collaboration
 
-Building this homework's self-improving analyst taught me, in miniature, what a
-healthy human-AI partnership looks like, so my guidelines start from there.
+Building the self-improving analyst for this homework taught me what a healthy
+human-AI partnership looks like, so my guidelines start from there.
 
 **An ideal partnership is one where the human stays the keeper of the goals.**
 The desk's house style is a human convention — a preference, not a fact. My
@@ -233,19 +233,18 @@ wrote a half-right rule (correct amount for decreases, wrong sign), and the
 loop caught it one round later — because every new version had to prove
 itself on questions it had not seen. I now treat that as the model for my own
 learning: using AI to draft, debug, and double-check is an amplifier; using it
-to replace thinking is atrophy. My rule is to use AI for the part I already
+to replace thinking is atrophy. My rule is to use AI for the part I
 understand well enough to verify, and to do by hand the part I am trying to
-grow — here, designing the loop was mine; the tedious trial runs were the
-model's. If I cannot verify an AI answer, I treat it as a hypothesis, not an
+grow. If I cannot verify an AI answer, I treat it as a hypothesis, not an
 answer.
 
 **AI should expand agency, not substitute for it.** The test that matters to me
 is a simple one: after working with AI, can I do the task *better* than before,
 and can I explain what we did? A tool that leaves me more capable and more able
 to explain my work expands my agency; a tool that only leaves me dependent has
-diminished it. In this homework that meant being able to defend every design
+diminished it. In this homework that meant being able to explain every design
 choice in the loop — which mistakes I show the optimizer, why the margin, why
-the confirmation step — in my own words.
+the confirmation step.
 
 **Building agents has made me a more careful person, not just a better
 programmer.** Designing a self-improving loop forced me to think about
@@ -259,5 +258,5 @@ assume, and what I merely hope, because an agent cannot silently paper over
 those gaps the way a person can. I want to keep that habit.
 
 In short: keep the goals and the judgment human, keep the verification strict,
-keep learning where AI cannot see, and let the machine do the rest — that is
-the partnership I want with AI.
+keep learning on my own, and let the machine do the rest — that is the
+partnership I want with AI.
